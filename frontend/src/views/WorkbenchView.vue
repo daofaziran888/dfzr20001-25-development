@@ -62,6 +62,9 @@
       </div>
     </div>
 
+    <!-- 杀青补秤与萎凋实物交接面板（仅杀青工序） -->
+    <FixingLeafPanel v-if="meta.key === 'fixing'" ref="leafPanelRef" />
+
     <table class="data-table">
       <thead>
         <tr>
@@ -72,7 +75,16 @@
       </thead>
       <tbody>
         <tr v-for="row in rows" :key="String(row.id)" :data-testid="`row-${row.id}`" :data-status="String(row.status)">
-          <td v-for="column in meta.fields" :key="column">{{ row[column] ?? '—' }}</td>
+          <td v-for="column in meta.fields" :key="column">
+            <template v-if="meta.key === 'fixing' && column === '投叶量'">
+              <span v-if="isLeafEmpty(row)" class="leaf-empty-tag" data-testid="leaf-empty-tag">
+                等待补秤（投叶量为空）
+              </span>
+              <span v-else-if="isLeafZero(row)" class="leaf-zero-tag">实测 0（不可投料）</span>
+              <span v-else>{{ row[column] ?? '—' }}</span>
+            </template>
+            <template v-else>{{ row[column] ?? '—' }}</template>
+          </td>
           <td>{{ row.status }}</td>
           <td class="row-actions">
             <button
@@ -100,6 +112,14 @@
               @click="viewUpstream(row)" title="查看上游工序">
               查看上游
             </button>
+            <button
+              v-if="meta.key === 'fixing' && row['handover_id']"
+              class="link upstream-link"
+              type="button"
+              data-testid="row-continue"
+              @click="continueHandover(row)" title="查看缺量与两份真实秤单">
+              继续办理
+            </button>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -115,7 +135,12 @@
         <h3>登记{{ meta.entity }}</h3>
         <label v-for="field in meta.fields" :key="field" class="create-field">
           <span>{{ field }}</span>
-          <input v-model="createValues[field]" :data-testid="`create-${field}`" required />
+          <input
+            v-model="createValues[field]"
+            :data-testid="`create-${field}`"
+            :required="!isOptionalField(field)"
+          />
+          <small v-if="isOptionalField(field)" class="field-hint">可留空，留空表示等待补秤的空态</small>
         </label>
         <div class="page-actions">
           <button class="btn" type="button" @click="showCreate = false">取消</button>
@@ -145,6 +170,7 @@ import {
   runAction as applyAction,
 } from '@/api/backend-service'
 import { fetchTraceChain } from '@/api/pipeline-client'
+import FixingLeafPanel from '@/components/FixingLeafPanel.vue'
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
@@ -169,6 +195,14 @@ const PROCESS_NAMES: Record<string, string> = {
   trace_code: '溯源码段', shipment: '发运交接',
 }
 const isProcessModule = computed(() => PROCESS_ORDER.includes(meta.key))
+
+// 登记时允许留空的字段：杀青投叶量留空=等待补秤的空态，与显式实测 0 分开
+const OPTIONAL_CREATE_FIELDS: Record<string, string[]> = {
+  fixing: ['投叶量'],
+}
+function isOptionalField(field: string): boolean {
+  return (OPTIONAL_CREATE_FIELDS[meta.key] ?? []).includes(field)
+}
 // 批次追溯
 const showTrace = ref(false)
 const traceBatchNo = ref('')
@@ -193,6 +227,27 @@ const statusSummary = computed(() =>
 
 function getProcessName(module: string): string {
   return PROCESS_NAMES[module] || module
+}
+
+// 杀青空态：投叶量未知（空）与实测 0 分栏展示
+function isLeafEmpty(row: EntryRow): boolean {
+  const raw = row['投叶量']
+  return raw === undefined || raw === null || String(raw).trim() === ''
+}
+function isLeafZero(row: EntryRow): boolean {
+  if (isLeafEmpty(row)) return false
+  const num = Number.parseFloat(String(row['投叶量']))
+  return Number.isFinite(num) && num <= 0
+}
+
+// 继续办理：让杀青补秤面板展开对应交接单
+const leafPanelRef = ref<InstanceType<typeof FixingLeafPanel> | null>(null)
+function continueHandover(row: EntryRow) {
+  const handoverId = Number(row['handover_id'])
+  if (handoverId > 0 && leafPanelRef.value) {
+    leafPanelRef.value.openDetail(handoverId)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
 }
 
 function resetFilters() {
@@ -284,6 +339,29 @@ onMounted(reload)
 </script>
 
 <style scoped>
+.leaf-empty-tag {
+  display: inline-block;
+  padding: 2px 8px;
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px dashed #d97706;
+  border-radius: 10px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.leaf-zero-tag {
+  display: inline-block;
+  padding: 2px 8px;
+  background: #fee2e2;
+  color: #991b1b;
+  border-radius: 10px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.field-hint {
+  color: #b45309;
+  font-size: 10px;
+}
 .trace-panel {
   margin-bottom: 12px;
   padding: 12px 16px;

@@ -74,10 +74,21 @@ class BaseModuleService:
                         "shipment_id", "shipment_no", "upstream_module", "upstream_id",
                         "fermentation_warning", "moisture_warning", "linked_defects",
                         "audit_ref", "上游工序", "上游记录ID", "批次号", "登记编号",
-                        "序号"]
+                        "序号", "上游重量", "产出重量", "weight_state", "handover_id",
+                        "ticket_id", "basket_no", "adopted_weight", "adopted_ticket_id",
+                        "weighing_snapshot"]
         for ef in extra_fields:
             if ef in values:
                 entry[ef] = values[ef]
+        # 杀青空态：投叶量留空时标记为待补秤，与显式实测 0 分开
+        if self.MODULE == "fixing" and "weight_state" not in entry:
+            raw_leaf = values.get("投叶量", None)
+            if raw_leaf is None or str(raw_leaf).strip() == "":
+                entry["weight_state"] = "待补秤"
+            elif store.parse_weight(raw_leaf) <= 0:
+                entry["weight_state"] = "实测0"
+            else:
+                entry["weight_state"] = "已核定"
         entry["status"] = self.STATUS_ORDER[0]
         entry["pending"] = True
         entry["abnormal"] = False
